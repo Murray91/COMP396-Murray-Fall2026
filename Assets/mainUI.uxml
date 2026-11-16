@@ -1,0 +1,9 @@
+<ui:UXML xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements" noNamespaceSchemaLocation="../UIElementsSchema/UIElements.xsd" editor-extension-mode="False">
+    <ui:VisualElement style="flex-grow: 1; top: 87.5%; right: 0%; left: 75%; bottom: 0%; min-width: 0%; max-width: 25%; min-height: 0%; max-height: 12.5%;">
+        <ui:Label text="Player Status" style="width: 100%; height: 100%; -unity-font-definition: url(&quot;project://database/Assets/UnityTechnologies/ParticlePack/TextMesh%20Pro/Fonts/LiberationSans.ttf?fileID=12800000&amp;guid=e3265ab4bf004d28a9537516768c1c75&amp;type=3#LiberationSans&quot;); -unity-text-align: middle-center; -unity-text-auto-size: best-fit 10px 100px; color: rgb(255, 255, 255);">
+            <Bindings>
+                <ui:DataBinding property="text" data-source="project://database/Assets/Scripts/Events/EventsSO/PlayerDataSO.asset?fileID=11400000&amp;guid=75083bd3082f47e46b28fd9ccb0ba9d0&amp;type=2#PlayerDataSO" binding-mode="ToTarget" data-source-path="Status"/>
+            </Bindings>
+        </ui:Label>
+    </ui:VisualElement>
+</ui:UXML>
