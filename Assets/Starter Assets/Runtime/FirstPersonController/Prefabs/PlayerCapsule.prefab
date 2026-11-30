@@ -420,3 +420,5 @@ MonoBehaviour:
   _canonBallPrefab: {fileID: 4569734913110123415, guid: 29249ffc297c05541bd4ccf940ad3d37, type: 3}
   _spawnPoint: {fileID: 4693692936024242863}
   _forceMultiplier: 30
+  _soundEvent: {fileID: 11400000, guid: 861b7e1a5c32e044896e1d046d71d06a, type: 2}
+  _soundClip: {fileID: 8300000, guid: 03df8d183a552ba4a91081e1170c7589, type: 3}
