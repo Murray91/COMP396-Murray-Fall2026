@@ -7,11 +7,15 @@ TagManager:
   - HarvestingPlot
   - CinemachineTarget
   - Enemy
+  - HarvestArea
+  - FishingSpot
+  - Shop
+  - Ground
   layers:
   - Default
   - TransparentFX
   - Ignore Raycast
-  - 
+  - Ground
   - Water
   - UI
   - Boid

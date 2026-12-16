@@ -10,7 +10,7 @@
         "CachedStaticCollidersSize": 64
     },
     "PhysicsForecast": false,
-    "EnqueueIncompleteSynchronousSpawns": false,
+    "EnqueueIncompleteSynchronousSpawns": true,
     "InvokeRenderMode": 1,
     "NetworkIdIsObjectName": false,
     "HideNetworkObjectInactivityGuard": false,
@@ -98,7 +98,8 @@
     "AssembliesToWeave": [
         "Assembly-CSharp",
         "Assembly-CSharp-firstpass",
-        "Core"
+        "Core",
+        "Unity.StarterAssets"
     ],
     "UseSerializableDictionary": true,
     "NullChecksForNetworkedProperties": true,

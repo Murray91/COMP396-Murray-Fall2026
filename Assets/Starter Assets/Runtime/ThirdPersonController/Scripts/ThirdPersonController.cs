@@ -1,4 +1,5 @@
-﻿using UnityEngine;
+using UnityEngine;
+using Fusion;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -12,7 +13,7 @@ namespace StarterAssets
 #if ENABLE_INPUT_SYSTEM
     [RequireComponent(typeof(PlayerInput))]
 #endif
-    public class ThirdPersonController : MonoBehaviour
+    public class ThirdPersonController : NetworkBehaviour
     {
         [Header("Player")]
         [Tooltip("Move speed of the character in m/s")]
@@ -109,13 +110,16 @@ namespace StarterAssets
         private const float _threshold = 0.01f;
 
         private bool _hasAnimator;
+        private NetworkObject _networkObject;
+        private bool _networkSpawned;
+        private bool _initialized;
 
         private bool IsCurrentDeviceMouse
         {
             get
             {
 #if ENABLE_INPUT_SYSTEM
-                return _playerInput.currentControlScheme == "KeyboardMouse";
+                return _playerInput != null && _playerInput.currentControlScheme == "KeyboardMouse";
 #else
 				return false;
 #endif
@@ -125,45 +129,125 @@ namespace StarterAssets
 
         private void Awake()
         {
-            // get a reference to our main camera
-            if (_mainCamera == null)
-            {
-                _mainCamera = GameObject.FindGameObjectWithTag("MainCamera");
-            }
+            _networkObject = GetComponentInParent<NetworkObject>();
+            EnsureInitialized();
         }
 
         private void Start()
         {
-            _cinemachineTargetYaw = CinemachineCameraTarget.transform.rotation.eulerAngles.y;
-            
-            _hasAnimator = TryGetComponent(out _animator);
+            EnsureInitialized();
+        }
+
+        public override void Spawned()
+        {
+            _networkSpawned = true;
+            _networkObject = Object;
+            EnsureInitialized();
+        }
+
+        public override void Despawned(NetworkRunner runner, bool hasState)
+        {
+            _networkSpawned = false;
+        }
+
+        private bool EnsureInitialized()
+        {
+            if (_initialized)
+                return true;
+
             _controller = GetComponent<CharacterController>();
             _input = GetComponent<StarterAssetsInputs>();
+            _animator = GetComponentInChildren<Animator>(true);
+            _hasAnimator = _animator != null;
+
 #if ENABLE_INPUT_SYSTEM
             _playerInput = GetComponent<PlayerInput>();
-#else
-			Debug.LogError( "Starter Assets package is missing dependencies. Please use Tools/Starter Assets/Reinstall Dependencies to fix it");
 #endif
 
-            AssignAnimationIDs();
+            if (CinemachineCameraTarget == null)
+            {
+                foreach (Transform child in GetComponentsInChildren<Transform>(true))
+                {
+                    if (child != transform &&
+                        (child.name == "PlayerCameraRoot" ||
+                         child.name == "CinemachineCameraTarget"))
+                    {
+                        CinemachineCameraTarget = child.gameObject;
+                        break;
+                    }
+                }
+            }
 
-            // reset our timeouts on start
+            if (_controller == null || _input == null)
+                return false;
+
+            if (CinemachineCameraTarget != null)
+                _cinemachineTargetYaw =
+                    CinemachineCameraTarget.transform.rotation.eulerAngles.y;
+
+            AssignAnimationIDs();
             _jumpTimeoutDelta = JumpTimeout;
             _fallTimeoutDelta = FallTimeout;
+            _initialized = true;
+            return true;
+        }
+
+        private bool CanDriveCharacter()
+        {
+            if (!isActiveAndEnabled || !EnsureInitialized())
+                return false;
+
+            // Do not rely on disabling NetworkBehaviour alone: Fusion may
+            // still invoke its simulation callbacks on networked proxies.
+            if (_networkObject != null &&
+                (!_networkSpawned || Object == null || !HasStateAuthority))
+                return false;
+
+            return _controller != null &&
+                   _controller.enabled &&
+                   _controller.gameObject.activeInHierarchy &&
+                   _input != null && _input.isActiveAndEnabled;
+        }
+
+        public override void FixedUpdateNetwork()
+        {
+            // Authority-owned movement only. Never simulate a remote proxy.
+            if (_networkObject == null || !CanDriveCharacter() || Runner == null)
+                return;
+
+            TickMovement(Runner.DeltaTime);
         }
 
         private void Update()
         {
-            _hasAnimator = TryGetComponent(out _animator);
+            // Existing non-networked Starter Assets scenes can still use
+            // this shared controller without starting Photon.
+            if (_networkObject == null && CanDriveCharacter())
+                TickMovement(Time.deltaTime);
+        }
 
-            JumpAndGravity();
+        private void TickMovement(float deltaTime)
+        {
+            if (deltaTime <= 0f)
+                return;
+
+            if (_mainCamera == null || !_mainCamera.activeInHierarchy)
+            {
+                Camera camera = Camera.main;
+                _mainCamera = camera != null ? camera.gameObject : null;
+            }
+
+            _hasAnimator = _animator != null;
             GroundedCheck();
-            Move();
+            JumpAndGravity(deltaTime);
+            Move(deltaTime);
         }
 
         private void LateUpdate()
         {
-            CameraRotation();
+            // Camera rotation is local-only and runs at render rate.
+            if (CanDriveCharacter() && CinemachineCameraTarget != null)
+                CameraRotation();
         }
 
         private void AssignAnimationIDs()
@@ -180,8 +264,9 @@ namespace StarterAssets
             // set sphere position, with offset
             Vector3 spherePosition = new Vector3(transform.position.x, transform.position.y - GroundedOffset,
                 transform.position.z);
-            Grounded = Physics.CheckSphere(spherePosition, GroundedRadius, GroundLayers,
-                QueryTriggerInteraction.Ignore);
+            Grounded = _controller.isGrounded ||
+                Physics.CheckSphere(spherePosition, GroundedRadius, GroundLayers,
+                    QueryTriggerInteraction.Ignore);
 
             // update animator if using character
             if (_hasAnimator)
@@ -211,7 +296,7 @@ namespace StarterAssets
                 _cinemachineTargetYaw, 0.0f);
         }
 
-        private void Move()
+        private void Move(float deltaTime)
         {
             // set target speed based on move speed, sprint speed and if sprint is pressed
             float targetSpeed = _input.sprint ? SprintSpeed : MoveSpeed;
@@ -235,7 +320,7 @@ namespace StarterAssets
                 // creates curved result rather than a linear one giving a more organic speed change
                 // note T in Lerp is clamped, so we don't need to clamp our speed
                 _speed = Mathf.Lerp(currentHorizontalSpeed, targetSpeed * inputMagnitude,
-                    Time.deltaTime * SpeedChangeRate);
+                    deltaTime * SpeedChangeRate);
 
                 // round speed to 3 decimal places
                 _speed = Mathf.Round(_speed * 1000f) / 1000f;
@@ -245,7 +330,7 @@ namespace StarterAssets
                 _speed = targetSpeed;
             }
 
-            _animationBlend = Mathf.Lerp(_animationBlend, targetSpeed, Time.deltaTime * SpeedChangeRate);
+            _animationBlend = Mathf.Lerp(_animationBlend, targetSpeed, deltaTime * SpeedChangeRate);
             if (_animationBlend < 0.01f) _animationBlend = 0f;
 
             // normalise input direction
@@ -256,9 +341,9 @@ namespace StarterAssets
             if (_input.move != Vector2.zero)
             {
                 _targetRotation = Mathf.Atan2(inputDirection.x, inputDirection.z) * Mathf.Rad2Deg +
-                                  _mainCamera.transform.eulerAngles.y;
+                                  (_mainCamera != null ? _mainCamera.transform.eulerAngles.y : 0f);
                 float rotation = Mathf.SmoothDampAngle(transform.eulerAngles.y, _targetRotation, ref _rotationVelocity,
-                    RotationSmoothTime);
+                    RotationSmoothTime, Mathf.Infinity, deltaTime);
 
                 // rotate to face input direction relative to camera position
                 transform.rotation = Quaternion.Euler(0.0f, rotation, 0.0f);
@@ -268,8 +353,8 @@ namespace StarterAssets
             Vector3 targetDirection = Quaternion.Euler(0.0f, _targetRotation, 0.0f) * Vector3.forward;
 
             // move the player
-            _controller.Move(targetDirection.normalized * (_speed * Time.deltaTime) +
-                             new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime);
+            _controller.Move(targetDirection.normalized * (_speed * deltaTime) +
+                             new Vector3(0.0f, _verticalVelocity, 0.0f) * deltaTime);
 
             // update animator if using character
             if (_hasAnimator)
@@ -279,7 +364,7 @@ namespace StarterAssets
             }
         }
 
-        private void JumpAndGravity()
+        private void JumpAndGravity(float deltaTime)
         {
             if (Grounded)
             {
@@ -315,7 +400,7 @@ namespace StarterAssets
                 // jump timeout
                 if (_jumpTimeoutDelta >= 0.0f)
                 {
-                    _jumpTimeoutDelta -= Time.deltaTime;
+                    _jumpTimeoutDelta -= deltaTime;
                 }
             }
             else
@@ -326,7 +411,7 @@ namespace StarterAssets
                 // fall timeout
                 if (_fallTimeoutDelta >= 0.0f)
                 {
-                    _fallTimeoutDelta -= Time.deltaTime;
+                    _fallTimeoutDelta -= deltaTime;
                 }
                 else
                 {
@@ -344,7 +429,7 @@ namespace StarterAssets
             // apply gravity over time if above terminal (multiply by delta time twice to linearly speed up over time)
             if (_verticalVelocity > _terminalVelocity)
             {
-                _verticalVelocity += Gravity * Time.deltaTime;
+                _verticalVelocity += Gravity * deltaTime;
             }
         }
 
@@ -373,10 +458,13 @@ namespace StarterAssets
         {
             if (animationEvent.animatorClipInfo.weight > 0.5f)
             {
-                if (FootstepAudioClips.Length > 0)
+                if (FootstepAudioClips != null && FootstepAudioClips.Length > 0)
                 {
                     var index = Random.Range(0, FootstepAudioClips.Length);
-                    AudioSource.PlayClipAtPoint(FootstepAudioClips[index], transform.TransformPoint(_controller.center), FootstepAudioVolume);
+                    if (FootstepAudioClips[index] != null)
+                        AudioSource.PlayClipAtPoint(FootstepAudioClips[index],
+                            _controller != null ? transform.TransformPoint(_controller.center) : transform.position,
+                            FootstepAudioVolume);
                 }
             }
         }
@@ -385,7 +473,10 @@ namespace StarterAssets
         {
             if (animationEvent.animatorClipInfo.weight > 0.5f)
             {
-                AudioSource.PlayClipAtPoint(LandingAudioClip, transform.TransformPoint(_controller.center), FootstepAudioVolume);
+                if (LandingAudioClip != null)
+                    AudioSource.PlayClipAtPoint(LandingAudioClip,
+                        _controller != null ? transform.TransformPoint(_controller.center) : transform.position,
+                        FootstepAudioVolume);
             }
         }
     }
